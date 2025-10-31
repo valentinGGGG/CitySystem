@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Interactive Map — Place Pins</title>
+        <!-- Leaflet CSS (no SRI here to avoid blocking if hashes mismatch) -->
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+        <style>
+            :root { --max-width:1200px; }
+            html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+            .page{max-width:var(--max-width);margin:0 auto;padding:1rem}
+            header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+            h1{margin:0;font-size:1.25rem}
+
+            /* map area fills viewport minus header */
+            #map{width:100%;height:calc(100vh - 84px);border-radius:6px;box-shadow:0 4px 18px rgba(0,0,0,0.08)}
+
+            /* floating form when user clicks map */
+            .pin-form{position:absolute;left:50%;top:12%;transform:translateX(-50%);background:#fff;padding:12px;border-radius:8px;box-shadow:0 6px 30px rgba(0,0,0,0.12);z-index:1000;width:min(420px,92%);display:none}
+            .pin-form.show{display:block}
+            .pin-form label{display:block;font-size:0.9rem;margin-top:8px}
+            .pin-form input[type="text"], .pin-form textarea{width:100%;padding:6px;border:1px solid #ddd;border-radius:4px}
+            .pin-form textarea{min-height:72px;resize:vertical}
+            .pin-form .row{display:flex;gap:8px;margin-top:8px}
+            .btn{background:#1e88e5;color:#fff;padding:8px 10px;border-radius:6px;border:0;cursor:pointer}
+            .btn.ghost{background:#eee;color:#111}
+            .controls{display:flex;gap:8px;align-items:center}
+
+            /* small helper at top-right */
+            .top-actions{display:flex;gap:8px;align-items:center}
+
+            /* popup styles */
+            .popup-video{width:100%;max-width:320px}
+            .popup-video iframe{width:100%;height:180px;border:0}
+            .popup-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-start;
+                gap: 1rem;
+                margin-bottom: 0.5rem;
+            }
+            .popup-header h3 {
+                margin: 0;
+                font-size: 1.1rem;
+            }
+            .popup-actions {
+                display: flex;
+                gap: 4px;
+            }
+            .btn.small {
+                padding: 4px 8px;
+                font-size: 0.8rem;
+            }
+            .btn.danger {
+                background: #f44336;
+                color: white;
+            }
+            .btn.danger:hover {
+                background: #d32f2f;
+            }
+            
+            /* Thumbnail upload styling */
+            .thumb-input-container {
+                display: flex;
+                gap: 8px;
+                align-items: center;
+            }
+            .thumb-input-container input[type="text"] {
+                flex: 1;
+            }
+            .thumb-upload-btn {
+                white-space: nowrap;
+                padding: 6px 10px;
+            }
+            .thumb-preview {
+                display: none;
+                margin-top: 8px;
+                max-width: 200px;
+                border-radius: 6px;
+                overflow: hidden;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            }
+            .thumb-preview img {
+                width: 100%;
+                height: auto;
+                display: block;
+            }
+            .video-preview {
+                display: none;
+                margin-top: 8px;
+                max-width: 320px;
+                border-radius: 6px;
+                overflow: hidden;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            }
+            .video-preview video {
+                width: 100%;
+                height: auto;
+                display: block;
+            }
+            
+            /* Custom pin with floating thumbnail */
+            .custom-marker {
+                /* Remove default icon background */
+                background: none !important;
+                border: none !important;
+            }
+            .custom-pin {
+                position: relative;
+                width: 100%;
+                height: 100%;
+            }
+            .thumb-container {
+                position: absolute;
+                bottom: 100%;
+                left: 50%;
+                transform: translateX(-50%);
+                width: 60px;
+                height: 60px;
+                border-radius: 8px;
+                overflow: hidden;
+                box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+                border: 2px solid white;
+                background: #fff;
+            }
+            .thumb-image {
+                width: 100%;
+                height: 100%;
+                object-fit: cover;
+            }
+            .pin-point {
+                position: absolute;
+                bottom: 0;
+                left: 50%;
+                transform: translateX(-50%);
+                width: 20px;
+                height: 20px;
+                background: #1e88e5;
+                border: 2px solid white;
+                border-radius: 50%;
+                box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            }
+            .pin-point:after {
+                content: '';
+                position: absolute;
+                top: 100%;
+                left: 50%;
+                transform: translateX(-50%);
+                border-left: 6px solid transparent;
+                border-right: 6px solid transparent;
+                border-top: 8px solid #1e88e5;
+            }
+
+            /* Lightbox for enlarged thumbnail */
+            .lightbox{
+                position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.75);z-index:2000;padding:20px
+            }
+            .lightbox.show{display:flex}
+            .lightbox img{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,0.6)}
+            .lightbox .close-btn{position:absolute;top:18px;right:18px;background:#fff;border-radius:6px;padding:6px 8px;cursor:pointer}
+
+            @media (max-width:420px){#map{height:calc(100vh - 120px)}}
+
+            /* Description section styles */
+            .description-section {
+                max-width: 800px;
+                margin: 20px auto;
+                padding: 20px;
+                background: white;
+                border-radius: 8px;
+                box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            }
+
+            .description-section h2 {
+                margin: 0;
+                color: #333;
+            }
+        </style>
+    </head>
+    <body>
+        <main class="page">
+            <header>
+                <div>
+                    <h1>click to add a pin</h1>
+                    <div style="font-size:0.85rem;color:#666">Click anywhere on the map to add a pin containing text and an optional video & thumbnail.</div>
+                </div>
+                <div class="top-actions">
+                    <button id="clearBtn" class="btn ghost">Clear all pins</button>
+                    <button id="exportBtn" class="btn ghost">Export pins (JSON)</button>
+                </div>
+            </header>
+
+                        </div>
+            <div id="map"></div>
+            
+            <!-- Simple heading section -->
+            <div class="description-section">
+                <h1>City As System - Prospect Park SW is a manually observed project documenting artifacts and activities of the SW area of Prospect Park . Prospect park has a rich recorded history, with the civic imagination painting the park as a landscape design masterpiece, a memorial stage, a cultural commons, and an essential urban resource. But the park in essence is what activities go on within it, shaping its character literally and figuratively. Originally wanting to work with field recordings , I strayed towards documenting what would seem as anomalies , like lost re-usable goods like crutches , bottles , picture frames . I noted when first seen and photographed , and the status of if someone had claimed it since last seen . It wasn't just items documented though, I found it interesting to see the variation of man made markings like chalk drawings , tree engravings , and various graffitis . I took the original locations from apple maps of the items and mapped them manually on an interactive web map , with pins and descriptions . These pins can have images and videos attached to them so you can demonstrate your site based video art . I ended up attaching my favorite abstractions of my video documentations revolving around the Bartel-Pritchard square . These videos utilized long exposure feedback and motion tracking techniques within touchdesigner . 
+
+ </h1>
+            </div>
+
+            <!-- Floating form to collect pin data -->
+            <form id="pinForm" class="pin-form" onsubmit="return false">
+                <input type="hidden" id="lat" name="lat">
+                <input type="hidden" id="lng" name="lng">
+                <label>Title <input id="title" type="text" placeholder="Short title"></label>
+                <label>Description <textarea id="description" placeholder="Text shown in popup"></textarea></label>
+                <label>Video URL (YouTube link or embed)
+                    <div class="thumb-input-container">
+                        <input id="video" type="text" placeholder="Paste YouTube URL or use upload →">
+                        <input type="file" id="videoFile" accept="video/*" style="display:none">
+                        <button type="button" class="btn ghost thumb-upload-btn" onclick="document.getElementById('videoFile').click()">Select Local Video</button>
+                    </div>
+                    <div id="videoPreview" class="video-preview"></div>
+                </label>
+                <label>Thumbnail
+                    <div class="thumb-input-container">
+                        <input id="thumb" type="text" placeholder="Paste image URL or use upload button →">
+                        <input type="file" id="thumbFile" accept="image/*" style="display:none">
+                        <button type="button" class="btn ghost thumb-upload-btn" onclick="document.getElementById('thumbFile').click()">
+                            Upload Image
+                        </button>
+                    </div>
+                    <div id="thumbPreview" class="thumb-preview"></div>
+                </label>
+                <div class="row">
+                    <button id="savePin" class="btn" type="button">Save pin</button>
+                    <button id="cancelPin" class="btn ghost" type="button">Cancel</button>
+                </div>
+            </form>
+        </main>
+
+        <!-- Lightbox for enlarged thumbnails -->
+        <div id="lightbox" class="lightbox" onclick="window.hideThumb()">
+            <div class="close-btn" onclick="event.stopPropagation(); window.hideThumb()">Close</div>
+            <img id="lightboxImg" src="" alt="Enlarged thumbnail">
+        </div>
+
+        <!-- Leaflet JS (no SRI here to avoid blocking if hashes mismatch with CDN) -->
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <script>
+            // Initialize global variables
+            window.createdMarkers = [];
+            window.map = null;
+            
+            // If Leaflet fails to load (e.g., CDN blocked or SRI mismatch), show a helpful message.
+            if (typeof L === 'undefined') {
+                const mapEl = document.getElementById('map');
+                if (mapEl) {
+                    mapEl.innerHTML = '<div style="padding:20px;font-family:inherit;color:#333">Map library (Leaflet) failed to load. Check your network or CDN restrictions and open the browser console for errors.</div>';
+                    mapEl.style.display = 'flex';
+                    mapEl.style.alignItems = 'center';
+                    mapEl.style.justifyContent = 'center';
+                }
+                console.error('Leaflet (L) is undefined — the library did not load.');
+            }
+            // Simple contract:
+            // - Inputs: user clicks map -> provides title, description, optional video URL, optional thumbnail URL
+            // - Output: a marker placed at clicked lat/lng with popup HTML (title, text, embedded video) and tooltip thumbnail on hover
+            // - Persistence: markers saved in localStorage as JSON under 'pins'
+
+            const MAP_CENTER = [40.65919149505079, -73.97113248018216]; // default center from your embed
+            const STORAGE_KEY = 'pins';
+            let currentEditingPin = null;
+            let nextPinId = 1;
+            
+            // Make createdMarkers available globally
+            window.createdMarkers = [];
+
+            // Define UI elements globally
+            const pinForm = document.getElementById('pinForm');
+            const titleInput = document.getElementById('title');
+            const descInput = document.getElementById('description');
+            const videoInput = document.getElementById('video');
+            const videoFileInput = document.getElementById('videoFile');
+            const videoPreview = document.getElementById('videoPreview');
+            const thumbInput = document.getElementById('thumb');
+            const thumbFileInput = document.getElementById('thumbFile');
+            const thumbPreview = document.getElementById('thumbPreview');
+            const latInput = document.getElementById('lat');
+            const lngInput = document.getElementById('lng');
+            const saveBtn = document.getElementById('savePin');
+            const cancelBtn = document.getElementById('cancelPin');
+            const clearBtn = document.getElementById('clearBtn');
+            const exportBtn = document.getElementById('exportBtn');
+
+            // Helper functions
+            function getPinById(id) {
+                const pins = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                return pins.find(p => p.id === id);
+            }
+
+            // Make these functions available in the global scope for the popup buttons
+            window.editPin = function(id) {
+                console.log('Editing pin:', id);
+                const pin = getPinById(id);
+                if (!pin) {
+                    console.error('Pin not found:', id);
+                    return;
+                }
+
+                // Store current editing pin
+                currentEditingPin = pin;
+
+                // Fill form with pin data
+                latInput.value = pin.lat;
+                lngInput.value = pin.lng;
+                titleInput.value = pin.title || '';
+                descInput.value = pin.description || '';
+                videoInput.value = pin.video || '';
+                thumbInput.value = pin.thumb || '';
+
+                // Show thumbnail preview if exists
+                if (pin.thumb) {
+                    thumbPreview.innerHTML = `<img src="${escapeHtml(pin.thumb)}" alt="Preview">`;
+                    thumbPreview.style.display = 'block';
+                } else {
+                    thumbPreview.style.display = 'none';
+                    thumbPreview.innerHTML = '';
+                }
+
+                // Show form
+                pinForm.classList.add('show');
+            };
+
+            window.deletePin = function(id) {
+                console.log('Deleting pin:', id);
+                if (!confirm('Are you sure you want to delete this pin?')) return;
+                
+                try {
+                    const pins = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                    const index = pins.findIndex(p => p.id === id);
+                    if (index !== -1) {
+                        pins.splice(index, 1);
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify(pins));
+                        
+                        // Remove marker from map
+                        const marker = createdMarkers.find(m => m.pinId === id);
+                        if (marker) {
+                            map.removeLayer(marker);
+                            createdMarkers = createdMarkers.filter(m => m.pinId !== id);
+                            console.log('Pin deleted successfully');
+                        }
+                    }
+                } catch (err) {
+                    console.error('Error deleting pin:', err);
+                    alert('Error deleting pin. Check console for details.');
+                }
+            };
+
+            // If Leaflet didn't load, don't try to initialize the map.
+            if (typeof L === 'undefined') {
+                // Leaflet not available — abort initialization.
+            } else {
+                window.map = L.map('map').setView(MAP_CENTER, 13);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '&copy; OpenStreetMap contributors'
+                }).addTo(map);
+
+            // UI elements are now defined globally
+
+            function openForm(latlng){
+                latInput.value = latlng.lat;
+                lngInput.value = latlng.lng;
+                titleInput.value = '';
+                descInput.value = '';
+                videoInput.value = '';
+                thumbInput.value = '';
+                thumbPreview.style.display = 'none';
+                thumbPreview.innerHTML = '';
+                pinForm.classList.add('show');
+            }
+
+            function closeForm(){ 
+                pinForm.classList.remove('show');
+                // Clear file input
+                thumbFileInput.value = '';
+            }
+
+            // Handle local image file uploads
+            thumbFileInput.addEventListener('change', function(e) {
+                const file = e.target.files[0];
+                if (!file) return;
+                
+                // Only accept images under 2MB
+                if (file.size > 2 * 1024 * 1024) {
+                    alert('Please choose an image under 2MB');
+                    return;
+                }
+
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    // Store the base64 string
+                    thumbInput.value = e.target.result;
+                    
+                    // Show preview
+                    thumbPreview.innerHTML = `<img src="${e.target.result}" alt="Preview">`;
+                    thumbPreview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+            });
+
+            // Also allow pasting image URLs
+            thumbInput.addEventListener('input', function(e) {
+                const url = e.target.value.trim();
+                if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
+                    thumbPreview.innerHTML = `<img src="${escapeHtml(url)}" alt="Preview">`;
+                    thumbPreview.style.display = 'block';
+                }
+            });
+
+            // Handle local video file uploads
+            videoFileInput.addEventListener('change', function(e) {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                // Limit size to 5MB to avoid exhausting localStorage
+                if (file.size > 5 * 1024 * 1024) {
+                    alert('Please choose a video under 5MB (localStorage is limited).');
+                    return;
+                }
+
+                const reader = new FileReader();
+                reader.onload = function(ev) {
+                    videoInput.value = ev.target.result; // base64 data URL
+                    videoPreview.innerHTML = `<video controls src="${ev.target.result}"></video>`;
+                    videoPreview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+            });
+
+            // Video input preview for direct video URLs or data URLs
+            videoInput.addEventListener('input', function(e) {
+                const url = e.target.value.trim();
+                if (!url) {
+                    videoPreview.innerHTML = '';
+                    videoPreview.style.display = 'none';
+                    return;
+                }
+                if (url.startsWith('data:video') || /\.(mp4|webm|ogg)(\?|$)/i.test(url)) {
+                    videoPreview.innerHTML = `<video controls src="${escapeHtml(url)}"></video>`;
+                    videoPreview.style.display = 'block';
+                } else {
+                    // Not a direct video file — hide preview (YouTube URLs will be embedded in popup)
+                    videoPreview.innerHTML = '';
+                    videoPreview.style.display = 'none';
+                }
+            });
+
+            // Convert many YouTube URL forms into embed URL
+            function youtubeEmbedUrl(url){
+                if(!url) return null;
+                try{
+                    const u = new URL(url);
+                    if(u.hostname.includes('youtube.com')){
+                        if(u.searchParams.get('v')) return 'https://www.youtube.com/embed/' + u.searchParams.get('v');
+                        // maybe already embed path
+                        if(u.pathname.startsWith('/embed/')) return url;
+                    }
+                    if(u.hostname === 'youtu.be'){
+                        return 'https://www.youtube.com/embed/' + u.pathname.slice(1);
+                    }
+                }catch(e){
+                    // not a valid URL string, maybe user pasted embed tag - try to extract src
+                    const match = url.match(/src=["']([^"']+)["']/);
+                    if(match) return match[1];
+                }
+                // fallback: return as-is (may or may not work)
+                return url;
+            }
+
+            // (edit/delete functions defined earlier are already attached to window)
+
+            function createPopupHtml(data, marker){
+                const title = escapeHtml(data.title || '');
+                const desc = escapeHtml(data.description || '');
+                let html = `
+                        <div class="popup-content">
+                            <div class="popup-header">
+                                <h3>${title}</h3>
+                                <div class="popup-actions">
+                                    <button onclick="window.editPin(${data.id})" class="btn ghost small">Edit</button>
+                                    <button onclick="window.deletePin(${data.id})" class="btn ghost small danger">Delete</button>
+                                </div>
+                            </div>
+                            <p>${desc}</p>`;
+
+                    // include a clickable thumbnail in the popup to enlarge
+                    if (data.thumb) {
+                        const thumbSrc = escapeHtml(data.thumb);
+                        html += `<div style="margin-top:8px"><img src="${thumbSrc}" alt="thumb" style="width:120px;height:auto;object-fit:cover;border-radius:6px;cursor:pointer;" onclick="window.showThumb('${thumbSrc}')"></div>`;
+                    }
+
+                const video = data.video || '';
+                if (video) {
+                    // If it's a data URL or a direct video file link, show a native <video> player
+                    if (video.startsWith('data:video') || video.startsWith('blob:') || /\.(mp4|webm|ogg)(\?|$)/i.test(video)) {
+                        html += `<div class="popup-video"><video controls src="${escapeHtml(video)}" style="width:100%;height:auto"></video></div>`;
+                    } else {
+                        const embed = youtubeEmbedUrl(video);
+                        if (embed) {
+                            html += `<div class="popup-video"><iframe src="${embed}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
+                        }
+                    }
+                }
+
+                html += '</div>';
+                return html;
+            }
+
+            // Show/hide enlarged thumbnail lightbox
+            window.showThumb = function(src){
+                try{
+                    const lb = document.getElementById('lightbox');
+                    const img = document.getElementById('lightboxImg');
+                    img.src = src;
+                    lb.classList.add('show');
+                }catch(e){console.error(e)}
+            }
+            window.hideThumb = function(){
+                const lb = document.getElementById('lightbox');
+                const img = document.getElementById('lightboxImg');
+                img.src = '';
+                lb.classList.remove('show');
+            }
+
+            function escapeHtml(str){
+                return String(str||'').replace(/[&<>"']/g, function(m){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[m]; });
+            }
+
+            function createCustomIcon(thumbUrl) {
+                // Create a custom icon div with thumbnail floating above pin
+                return L.divIcon({
+                    html: `
+                        <div class="custom-pin">
+                            <div class="thumb-container">
+                                <img src="${escapeHtml(thumbUrl)}" class="thumb-image">
+                            </div>
+                            <div class="pin-point"></div>
+                        </div>
+                    `,
+                    className: 'custom-marker',
+                    iconSize: [40, 60],  // width, height
+                    iconAnchor: [20, 60],  // point of the icon which corresponds to marker's location (bottom middle)
+                    popupAnchor: [0, -60]  // point from which popup should open (above icon)
+                });
+            }
+
+            function addMarkerToMap(data, saveLocal = false){
+                const latlng = [data.lat, data.lng];
+                
+                // Create marker with custom icon if thumbnail exists
+                const marker = data.thumb 
+                    ? L.marker(latlng, { icon: createCustomIcon(data.thumb) })
+                    : L.marker(latlng);
+                
+                // Store pin ID with marker for later reference
+                marker.pinId = data.id;
+                
+                marker.addTo(map);
+                const popupHtml = createPopupHtml(data);
+                marker.bindPopup(popupHtml);
+                window.createdMarkers.push(marker);
+                if(saveLocal) savePinToStorage(data, currentEditingPin !== null);
+            }
+
+            function savePinToStorage(data){
+                const pins = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                pins.push(data);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(pins));
+            }
+
+            function loadPinsFromStorage(){
+                const pins = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                pins.forEach(p => addMarkerToMap(p, false));
+            }
+
+            function clearPins(){
+                createdMarkers.forEach(m => map.removeLayer(m));
+                createdMarkers = [];
+                localStorage.removeItem(STORAGE_KEY);
+            }
+
+            map.on('click', function(e){ openForm(e.latlng); });
+
+            saveBtn.addEventListener('click', function(){
+                const lat = parseFloat(latInput.value);
+                const lng = parseFloat(lngInput.value);
+                if(Number.isNaN(lat) || Number.isNaN(lng)) return alert('Invalid coordinates');
+                
+                const data = {
+                    lat, lng,
+                    title: titleInput.value.trim(),
+                    description: descInput.value.trim(),
+                    video: videoInput.value.trim(),
+                    thumb: thumbInput.value.trim()
+                };
+
+                if (currentEditingPin) {
+                    // Editing existing pin
+                    data.id = currentEditingPin.id;
+                    
+                    // Remove old marker
+                    const oldMarker = createdMarkers.find(m => m.pinId === currentEditingPin.id);
+                    if (oldMarker) {
+                        map.removeLayer(oldMarker);
+                        createdMarkers = createdMarkers.filter(m => m.pinId !== currentEditingPin.id);
+                    }
+                    
+                    // Add updated marker
+                    addMarkerToMap(data, true);
+                    currentEditingPin = null;
+                } else {
+                    // Adding new pin
+                    addMarkerToMap(data, true);
+                }
+                
+                closeForm();
+            });
+
+            cancelBtn.addEventListener('click', function(){ closeForm(); });
+
+            clearBtn.addEventListener('click', function(){
+                if(confirm('Remove all pins?')) clearPins();
+            });
+
+            exportBtn.addEventListener('click', function(){
+                const pins = localStorage.getItem(STORAGE_KEY) || '[]';
+                const blob = new Blob([pins], {type:'application/json'});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = 'pins.json'; a.click();
+                URL.revokeObjectURL(url);
+            });
+
+            // load existing pins on startup
+            loadPinsFromStorage();
+
+            // Small accessibility: close form with Escape
+            window.addEventListener('keydown', function(e){ if(e.key === 'Escape') closeForm(); });
+
+
+            }
+        </script>
+    </body>
+</html>
